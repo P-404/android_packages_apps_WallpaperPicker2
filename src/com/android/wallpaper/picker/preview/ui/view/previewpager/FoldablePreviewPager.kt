@@ -36,6 +36,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -167,44 +168,47 @@ fun ContentScope.FoldablePreviewPager(
                     LOCK_SCREEN -> PreviewTarget(LOCK_SCREEN, UNFOLDED)
                     HOME_SCREEN -> PreviewTarget(HOME_SCREEN, UNFOLDED)
                 }
-            val onClick: (() -> Unit)? by
-                viewModel
-                    .onSmallPreviewClicked(
-                        screen = previewTarget.screen,
-                        deviceDisplayType = previewTarget.deviceDisplayType,
-                    ) {
-                        if (enableNavToFullPreview) {
-                            moveSurfaceViewToTop(previewTarget)
-                            sceneState.setTargetScene(
-                                targetScene =
-                                    when (screen) {
-                                        LOCK_SCREEN -> Scenes.FullLockPreview
-                                        HOME_SCREEN -> Scenes.FullHomePreview
-                                    },
-                                animationScope = coroutineScope,
-                            )
-                        }
+            // We have to remember the onClick flow since the function onSmallPreviewClicked() will
+            // create a new flow every time when it is called. If we don't remember the flow, this
+            // will potentially cause infinite recompositions.
+            val onClickFlow = remember {
+                viewModel.onSmallPreviewClicked(
+                    previewTarget.screen,
+                    previewTarget.deviceDisplayType,
+                ) {
+                    if (enableNavToFullPreview) {
+                        moveSurfaceViewToTop(previewTarget)
+                        sceneState.setTargetScene(
+                            targetScene =
+                                when (screen) {
+                                    LOCK_SCREEN -> Scenes.FullLockPreview
+                                    HOME_SCREEN -> Scenes.FullHomePreview
+                                },
+                            animationScope = coroutineScope,
+                        )
                     }
-                    .collectAsStateWithLifecycle(null)
-            val onClickUnfolded by
-                viewModel
-                    .onSmallPreviewClicked(
-                        screen = previewTargetUnfolded.screen,
-                        deviceDisplayType = previewTargetUnfolded.deviceDisplayType,
-                    ) {
-                        if (enableNavToFullPreview) {
-                            moveSurfaceViewToTop(previewTargetUnfolded)
-                            sceneState.setTargetScene(
-                                targetScene =
-                                    when (screen) {
-                                        LOCK_SCREEN -> Scenes.FullLockUnfoldedPreview
-                                        HOME_SCREEN -> Scenes.FullHomeUnfoldedPreview
-                                    },
-                                animationScope = coroutineScope,
-                            )
-                        }
+                }
+            }
+            val onClickUnfoldedFlow = remember {
+                viewModel.onSmallPreviewClicked(
+                    screen = previewTargetUnfolded.screen,
+                    deviceDisplayType = previewTargetUnfolded.deviceDisplayType,
+                ) {
+                    if (enableNavToFullPreview) {
+                        moveSurfaceViewToTop(previewTargetUnfolded)
+                        sceneState.setTargetScene(
+                            targetScene =
+                                when (screen) {
+                                    LOCK_SCREEN -> Scenes.FullLockUnfoldedPreview
+                                    HOME_SCREEN -> Scenes.FullHomeUnfoldedPreview
+                                },
+                            animationScope = coroutineScope,
+                        )
                     }
-                    .collectAsStateWithLifecycle(null)
+                }
+            }
+            val onClick: (() -> Unit)? by onClickFlow.collectAsStateWithLifecycle(null)
+            val onClickUnfolded by onClickUnfoldedFlow.collectAsStateWithLifecycle(null)
 
             Column(
                 modifier = Modifier.size(pageWidth, pageHeight),

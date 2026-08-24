@@ -26,6 +26,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
@@ -113,13 +114,19 @@ fun ContentScope.SinglePreviewPager(
                 if (page == 0) SharedElements.LockScreen else SharedElements.HomeScreen
             val preview = if (page == 0) lockScreenPreview else homeScreenPreview
 
-            val onClick by
-                viewModel
-                    .onSmallPreviewClicked(previewTarget.screen, previewTarget.deviceDisplayType) {
-                        moveSurfaceViewToTop(previewTarget.screen)
-                        sceneState.setTargetScene(targetScene, animationScope = coroutineScope)
-                    }
-                    .collectAsStateWithLifecycle(null)
+            // We have to remember the onClick flow since the function onSmallPreviewClicked() will
+            // create a new flow every time when it is called. If we don't remember the flow, this
+            // will potentially cause infinite recompositions.
+            val onClickFlow = remember {
+                viewModel.onSmallPreviewClicked(
+                    previewTarget.screen,
+                    previewTarget.deviceDisplayType,
+                ) {
+                    moveSurfaceViewToTop(previewTarget.screen)
+                    sceneState.setTargetScene(targetScene, animationScope = coroutineScope)
+                }
+            }
+            val onClick by onClickFlow.collectAsStateWithLifecycle(null)
 
             MovableElement(key = elementKey, modifier = Modifier.size(pageWidth, pageHeight)) {
                 content {
