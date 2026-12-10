@@ -677,4 +677,8 @@
         [CHAR LIMIT=None] -->
     <string name="carousel_content_description_default_wallpapers">Default wallpaper %1$d of %2$d</string>
 
+    <!-- Content description for a recently used wallpaper in the carousel view
+         [CHAR LIMIT=NONE] -->
+    <string name="carousel_content_description_recent_wallpapers">Recent wallpaper %1$d of %2$d</string>
+
 </resources>

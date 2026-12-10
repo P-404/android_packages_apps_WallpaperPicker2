@@ -13,6 +13,10 @@
   <permission android:name="com.android.wallpaper.NOTIFY_ROTATING_WALLPAPER_CHANGED"
        android:protectionLevel="signature"/>
 
+  <!-- Lets the launcher list and apply recent wallpapers. -->
+  <permission android:name="com.android.wallpaper.permission.RECENT_WALLPAPERS"
+       android:protectionLevel="signature|privileged"/>
+
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
   <uses-permission android:name="android.permission.CUSTOMIZE_SYSTEM_UI" />
   <uses-permission android:name="android.permission.LAUNCH_MULTI_PANE_SETTINGS_DEEP_LINK" />
@@ -141,6 +145,12 @@
         <data android:mimeType="image/*"/>
       </intent-filter>
     </activity>
+
+    <provider
+        android:name="com.android.wallpaper.recents.RecentWallpapersProvider"
+        android:authorities="com.android.wallpaper.recents"
+        android:permission="com.android.wallpaper.permission.RECENT_WALLPAPERS"
+        android:exported="true" />
   </application>
 
 </manifest>

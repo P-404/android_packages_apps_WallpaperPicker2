@@ -19,6 +19,7 @@ package com.android.wallpaper.picker.customization.ui.viewmodel
 import android.content.Context
 import android.stats.style.StyleEnums
 import android.stats.style.StyleEnums.SET_WALLPAPER_ENTRY_POINT_WALLPAPER_PREVIEW_SUGGESTED_PHOTOS_HOME_SCREEN
+import android.stats.style.StyleEnums.SET_WALLPAPER_ENTRY_POINT_WALLPAPER_QUICK_SWITCHER
 import com.android.wallpaper.R
 import com.android.wallpaper.asset.ContentUriAsset
 import com.android.wallpaper.config.BaseFlags
@@ -28,31 +29,38 @@ import com.android.wallpaper.picker.category.domain.interactor.CuratedPhotosInte
 import com.android.wallpaper.picker.category.domain.interactor.OnDeviceWallpapersInteractor
 import com.android.wallpaper.picker.category.ui.view.SectionCardinality
 import com.android.wallpaper.picker.category.ui.viewmodel.TileViewModel
+import com.android.wallpaper.picker.customization.domain.interactor.WallpaperInteractor
 import com.android.wallpaper.picker.customization.shared.model.CategoryType
+import com.android.wallpaper.picker.customization.shared.model.WallpaperDestination
 import com.android.wallpaper.picker.customization.ui.util.PhotoMediaUtils
 import com.android.wallpaper.picker.data.WallpaperModel
 import com.android.wallpaper.picker.data.category.CategoryModel
+import com.android.wallpaper.recents.RecentWallpapersContract
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.android.scopes.ViewModelScoped
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class WallpaperCarouselViewModel
 @AssistedInject
 constructor(
-    @ApplicationContext context: Context,
+    @ApplicationContext private val context: Context,
     private var curatedPhotosInteractor: CuratedPhotosInteractor,
     creativeCategoryInteractor: CreativeCategoryInteractor,
     onDeviceWallpapersInteractor: OnDeviceWallpapersInteractor,
+    wallpaperInteractor: WallpaperInteractor,
     @Assisted private val viewModelScope: CoroutineScope,
 ) {
     private val carouselItemsMinCount =
@@ -140,6 +148,44 @@ constructor(
         }
 
     /**
+     * Recently used home screen wallpapers, the current one excluded, as [TileViewModel]s. Tapping
+     * one applies it right away, like the launcher's long press menu does.
+     */
+    val recentWallpapersTileViewModels: Flow<List<TileViewModel>> =
+        if (!wallpaperInteractor.areRecentsAvailable) {
+            flowOf(emptyList())
+        } else {
+            wallpaperInteractor
+                .previews(WallpaperDestination.HOME, RecentWallpapersContract.MAX_RECENTS)
+                .distinctUntilChanged()
+                .map { recents ->
+                    val others = recents.drop(1)
+                    others.mapIndexed { index, recent ->
+                        TileViewModel(
+                            defaultDrawable = null,
+                            thumbnailAsset =
+                                ContentUriAsset(
+                                    context,
+                                    RecentWallpapersContract.thumbnailUri(recent.wallpaperId),
+                                ),
+                            text = recent.title ?: "",
+                            showTitle = false,
+                            maxCategoriesInRow = SectionCardinality.Single,
+                            contentDescription =
+                                recent.title
+                                    ?: context.getString(
+                                        R.string.carousel_content_description_recent_wallpapers,
+                                        index + 1,
+                                        others.size,
+                                    ),
+                        ) {
+                            applyRecentWallpaper(recent.wallpaperId)
+                        }
+                    }
+                }
+        }
+
+    /**
      * This [Flow] maps creative categories to [TileViewModel]. This flow is consumed by the
      * carousel in the case there is an insufficient number of curated photos
      */
@@ -192,11 +238,15 @@ constructor(
             defaultWallpapersTileVieModels,
             creativeSectionViewModel,
             standaloneSectionViewModel,
+            recentWallpapersTileViewModels,
         ) {
             curatedPhotos: List<TileViewModel>,
             defaultWallpapers: List<TileViewModel>,
             creatives: List<TileViewModel>,
-            standAlone: List<TileViewModel> ->
+            standAlone: List<TileViewModel>,
+            recentWallpapers: List<TileViewModel> ->
+            // Recently used wallpapers come first, followed by the on-device ones.
+            val localWallpapers = recentWallpapers + defaultWallpapers
             val creativeCategories =
                 if (BaseFlags.get(context).isMagicPortraitEntryPointsEnabled()) {
                     standAlone + creatives
@@ -209,9 +259,9 @@ constructor(
             } else if (creativeCategories.size >= carouselItemsMinCount) {
                 // if creatives more or equal to 3 than return only creatives
                 return@combine creativeCategories
-            } else if (defaultWallpapers.size >= carouselItemsMinCount) {
-                // otherwise just return on-device wallpapers
-                return@combine defaultWallpapers
+            } else if (localWallpapers.size >= carouselItemsMinCount) {
+                // otherwise return recent and on-device wallpapers
+                return@combine localWallpapers
             } else {
                 return@combine emptyList()
             }
@@ -240,6 +290,19 @@ constructor(
                     entryPoint = setWallpaperEntryPoint,
                 )
             )
+        }
+    }
+
+    private fun applyRecentWallpaper(wallpaperId: String) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                RecentWallpapersContract.apply(
+                    context,
+                    wallpaperId,
+                    screen = null,
+                    entryPoint = SET_WALLPAPER_ENTRY_POINT_WALLPAPER_QUICK_SWITCHER,
+                )
+            }
         }
     }
 

@@ -62,6 +62,7 @@ import com.android.wallpaper.picker.data.WallpaperModel.LiveWallpaperModel
 import com.android.wallpaper.picker.data.WallpaperModel.StaticWallpaperModel
 import com.android.wallpaper.picker.di.modules.BackgroundDispatcher
 import com.android.wallpaper.picker.preview.shared.model.FullPreviewCropModel
+import com.android.wallpaper.recents.RecentWallpapersContract
 import com.android.wallpaper.util.CurrentWallpaperInfoUtils.getCurrentWallpapers
 import com.android.wallpaper.util.CurrentWallpaperModelUtils
 import com.android.wallpaper.util.WallpaperCropUtils
@@ -702,7 +703,7 @@ constructor(
 
     companion object {
         private const val TAG = "WallpaperClientImpl"
-        private const val AUTHORITY = "com.google.android.apps.wallpaper.recents"
+        private const val AUTHORITY = RecentWallpapersContract.AUTHORITY
 
         /** Path for making a content provider request to set the wallpaper. */
         private const val PATH_SET_WALLPAPER = "set_recent_wallpaper"
