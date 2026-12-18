@@ -135,7 +135,8 @@ public class PartnerWallpaperInfo extends DefaultWallpaperInfo {
     public Asset getThumbAsset(Context context) {
         if (mThumbAsset == null) {
             Resources partnerRes = getPartnerResources(context);
-            mThumbAsset = new ResourceAsset(partnerRes, mThumbRes);
+            // P404: load the full image, scaled to the tile by Glide; partner thumbnails look soft.
+            mThumbAsset = new ResourceAsset(partnerRes, mFullRes, /* isThumbnail= */ true);
         }
         return mThumbAsset;
     }

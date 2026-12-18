@@ -6,6 +6,7 @@ import android.graphics.drawable.Drawable;
 import com.android.wallpaper.asset.CurrentWallpaperAssetLoader.CurrentWallpaperAssetLoaderFactory;
 import com.android.wallpaper.asset.LiveWallpaperThumbAssetLoader.LiveWallpaperThumbAssetLoaderFactory;
 import com.android.wallpaper.asset.ResourceAssetLoader.ResourceAssetLoaderFactory;
+import com.android.wallpaper.asset.ResourceAssetLoader.ThumbnailBufferLoaderFactory;
 import com.android.wallpaper.asset.SystemStaticAssetLoader.SystemStaticAssetLoaderFactory;
 import com.android.wallpaper.asset.WallpaperGlideModelLoader.WallpaperGlideModelLoaderFactory;
 
@@ -19,6 +20,7 @@ import com.bumptech.glide.module.GlideModule;
 import com.bumptech.glide.request.RequestOptions;
 
 import java.io.InputStream;
+import java.nio.ByteBuffer;
 
 /**
  * Provides configuration for Glide, such as specifying an internal disk cache size.
@@ -52,6 +54,8 @@ public class WallpaperGlideModule implements GlideModule {
     public void registerComponents(Context context, Glide glide, Registry registry) {
         registry.append(WallpaperGlideModel.class, Drawable.class,
                 new WallpaperGlideModelLoaderFactory());
+        // P404: tried first, for thumbnails; full images keep the stream loader below.
+        registry.prepend(ResourceAsset.class, ByteBuffer.class, new ThumbnailBufferLoaderFactory());
         registry.append(ResourceAsset.class, InputStream.class, new ResourceAssetLoaderFactory());
         registry.append(SystemStaticAsset.class, InputStream.class,
                 new SystemStaticAssetLoaderFactory());

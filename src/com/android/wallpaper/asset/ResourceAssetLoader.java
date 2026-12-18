@@ -30,7 +30,9 @@ import com.bumptech.glide.load.model.MultiModelLoaderFactory;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
 
 /**
  * Glide ModelLoader which loads InputStreams from ResourceAssets.
@@ -65,6 +67,71 @@ public class ResourceAssetLoader implements ModelLoader<ResourceAsset, InputStre
         @Override
         public void teardown() {
             // no-op
+        }
+    }
+
+    /** P404: loads thumbnails as a ByteBuffer, decoded without Glide's 5 MB rewind limit. */
+    public static class ThumbnailBufferLoaderFactory
+            implements ModelLoaderFactory<ResourceAsset, ByteBuffer> {
+        @Override
+        public ModelLoader<ResourceAsset, ByteBuffer> build(MultiModelLoaderFactory multiFactory) {
+            return new ModelLoader<ResourceAsset, ByteBuffer>() {
+                @Override
+                public boolean handles(ResourceAsset resourceAsset) {
+                    return resourceAsset.mIsThumbnail;
+                }
+
+                @Override
+                public LoadData<ByteBuffer> buildLoadData(ResourceAsset resourceAsset,
+                        int unusedWidth, int unusedHeight, Options options) {
+                    return new LoadData<>(resourceAsset.getKey(),
+                            new ThumbnailBufferFetcher(resourceAsset));
+                }
+            };
+        }
+
+        @Override
+        public void teardown() {
+            // no-op
+        }
+    }
+
+    private static class ThumbnailBufferFetcher implements DataFetcher<ByteBuffer> {
+
+        private final ResourceAsset mResourceAsset;
+
+        ThumbnailBufferFetcher(ResourceAsset resourceAsset) {
+            mResourceAsset = resourceAsset;
+        }
+
+        @Override
+        public void loadData(Priority priority, DataCallback<? super ByteBuffer> callback) {
+            try (InputStream in = mResourceAsset.getResources()
+                    .openRawResource(mResourceAsset.getResId())) {
+                callback.onDataReady(ByteBuffer.wrap(in.readAllBytes()));
+            } catch (IOException e) {
+                callback.onLoadFailed(e);
+            }
+        }
+
+        @Override
+        public DataSource getDataSource() {
+            return DataSource.LOCAL;
+        }
+
+        @Override
+        public void cancel() {
+            // no op
+        }
+
+        @Override
+        public void cleanup() {
+            // no op
+        }
+
+        @Override
+        public Class<ByteBuffer> getDataClass() {
+            return ByteBuffer.class;
         }
     }
 
