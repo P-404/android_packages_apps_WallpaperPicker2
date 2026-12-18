@@ -23,6 +23,7 @@ import android.app.wallpaper.WallpaperDescription
 import android.content.ComponentName
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.drawable.BitmapDrawable
@@ -31,6 +32,8 @@ import android.net.Uri
 import android.util.AtomicFile
 import android.util.Log
 import android.util.Xml
+import com.android.wallpaper.module.DefaultPartnerProvider
+import com.android.wallpaper.module.PartnerProvider
 import com.android.wallpaper.recents.RecentWallpapersContract.MAX_RECENTS
 import com.android.wallpaper.recents.RecentWallpapersContract.SCREEN_ALL
 import com.android.wallpaper.recents.RecentWallpapersContract.SCREEN_HOME
@@ -38,6 +41,8 @@ import com.android.wallpaper.recents.RecentWallpapersContract.SCREEN_LOCK
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.OutputStream
 import java.security.DigestInputStream
 import java.security.MessageDigest
 import kotlin.math.roundToInt
@@ -71,6 +76,10 @@ class RecentWallpapersStore private constructor(context: Context) {
 
     private val homeEntries = mutableListOf<Entry>()
     private val lockEntries = mutableListOf<Entry>()
+    /** The partner's wallpapers by id, see [partnerWallpapers]. */
+    private var partnerIds: Map<String, Int>? = null
+    private val partnerDir = File(dir, "partner").apply { mkdirs() }
+    private val partnerProvider by lazy { DefaultPartnerProvider(this.context) }
     /** What the system reported as current at the last sync, see [currentToken]. */
     private var lastHomeToken: String? = null
     private var lastLockToken: String? = null
@@ -84,10 +93,43 @@ class RecentWallpapersStore private constructor(context: Context) {
         return (if (screen == SCREEN_LOCK) lockEntries else homeEntries).toList()
     }
 
+    /**
+     * [list] of [screen], topped up to [MAX_RECENTS] with the partner's wallpapers it lacks, so
+     * that there's a choice before any wallpaper was ever set, like on Pixels.
+     */
+    fun listWithPartnerWallpapers(screen: String): List<Entry> {
+        val recents = list(screen)
+        if (recents.size >= MAX_RECENTS) return recents
+        val ids = recents.map { it.id }.toSet()
+        val extras =
+            partnerWallpapers()
+                .keys
+                .filter { it !in ids }
+                .take(MAX_RECENTS - recents.size)
+                .map {
+                    Entry(
+                        id = it,
+                        component = null,
+                        placeholderColor = Color.TRANSPARENT,
+                        title = null,
+                        lastUpdated = 0L,
+                    )
+                }
+        return recents + extras
+    }
+
     fun find(id: String): Entry? = list(SCREEN_HOME).find { it.id == id } ?: list(SCREEN_LOCK).find { it.id == id }
 
-    fun thumbnailFile(id: String): File? =
-        File(dir, thumbName(sanitize(id))).takeIf { it.isFile }
+    fun thumbnailFile(id: String): File? {
+        val key = sanitize(id)
+        File(dir, thumbName(key)).takeIf { it.isFile }?.let { return it }
+        val resId = partnerWallpapers()[id] ?: return null
+        val file = File(partnerDir, thumbName(key))
+        if (!file.isFile) {
+            partnerThumbnail(resId)?.let { writeThumbnail(file, it) }
+        }
+        return file.takeIf { it.isFile }
+    }
 
     /**
      * Records the current home and lock wallpapers if they changed since the last call.
@@ -124,7 +166,12 @@ class RecentWallpapersStore private constructor(context: Context) {
      */
     @Synchronized
     fun apply(id: String, screen: String?): Boolean {
-        val entry = find(id)
+        val partnerResId = partnerWallpapers()[id]
+        val entry =
+            find(id)
+                ?: partnerResId?.let {
+                    Entry(id, null, Color.TRANSPARENT, null, System.currentTimeMillis())
+                }
         if (entry == null) {
             Log.e(TAG, "Unknown recent wallpaper $id")
             return false
@@ -141,18 +188,27 @@ class RecentWallpapersStore private constructor(context: Context) {
         val key = sanitize(entry.id)
         val description = readDescription(key)
         try {
-            if (entry.component == null) {
+            if (entry.id == ID_BUILT_IN) {
+                // Clearing a screen gives it the built-in wallpaper back.
+                wallpaperManager.clear(which)
+            } else if (entry.component == null) {
                 val image = File(dir, fullName(key))
-                if (!image.isFile) {
-                    Log.e(TAG, "Missing image of recent wallpaper $id")
-                    return false
-                }
+                val partnerRes = partnerProvider.resources
+                val stream: InputStream =
+                    if (image.isFile) {
+                        FileInputStream(image)
+                    } else if (partnerResId != null && partnerRes != null) {
+                        partnerRes.openRawResource(partnerResId)
+                    } else {
+                        Log.e(TAG, "Missing image of recent wallpaper $id")
+                        return false
+                    }
                 val staticDescription =
                     WallpaperDescription.Builder()
                         .apply { description?.cropHints?.let { setCropHints(it) } }
                         .build()
                 val managerId =
-                    FileInputStream(image).use {
+                    stream.use {
                         wallpaperManager.setStreamWithDescription(
                             it,
                             staticDescription,
@@ -263,7 +319,7 @@ class RecentWallpapersStore private constructor(context: Context) {
                 wallpaperManager.getWallpaperFile(which, /* getCropped= */ false)
             } catch (e: Exception) {
                 null
-            } ?: wallpaperManager.getWallpaperFile(which) ?: return null
+            } ?: wallpaperManager.getWallpaperFile(which) ?: return snapshotBuiltIn(which, placeholderColor)
         val temp = File(dir, "pending")
         val digest = MessageDigest.getInstance("SHA-256")
         original.use { pfd ->
@@ -271,7 +327,7 @@ class RecentWallpapersStore private constructor(context: Context) {
                 FileOutputStream(temp).use { input.copyTo(it) }
             }
         }
-        val key = "img_" + digest.digest().take(12).joinToString("") { "%02x".format(it) }
+        val key = imageKey(digest)
         val image = File(dir, fullName(key))
         if (image.exists()) temp.delete() else temp.renameTo(image)
 
@@ -284,6 +340,69 @@ class RecentWallpapersStore private constructor(context: Context) {
             title = null,
             lastUpdated = System.currentTimeMillis(),
         )
+    }
+
+    /** Records the built-in wallpaper, which the system shows without a file of its own. */
+    private fun snapshotBuiltIn(which: Int, placeholderColor: Int): Entry? {
+        val drawable = wallpaperManager.getBuiltInDrawable(which) ?: return null
+        drawable.toBitmap()?.let { writeThumbnail(ID_BUILT_IN, it) }
+        writeDescription(ID_BUILT_IN, null)
+        return Entry(
+            id = ID_BUILT_IN,
+            component = null,
+            placeholderColor = placeholderColor,
+            title = null,
+            lastUpdated = System.currentTimeMillis(),
+        )
+    }
+
+    /**
+     * The partner's wallpapers, by the id their images get once set: the same hash [snapshotStatic]
+     * gives, so a partner wallpaper that is in use isn't offered twice.
+     */
+    @Synchronized
+    private fun partnerWallpapers(): Map<String, Int> {
+        partnerIds?.let { return it }
+        val ids = linkedMapOf<String, Int>()
+        val res = partnerProvider.resources
+        val packageName = partnerProvider.packageName
+        val arrayId =
+            res?.getIdentifier(PartnerProvider.LEGACY_WALLPAPER_RES_ID, "array", packageName) ?: 0
+        if (arrayId != 0) {
+            for (name in res!!.getStringArray(arrayId)) {
+                val resId = res.getIdentifier(name, "drawable", packageName)
+                if (resId == 0) continue
+                try {
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    DigestInputStream(res.openRawResource(resId), digest).use {
+                        it.copyTo(OutputStream.nullOutputStream())
+                    }
+                    ids[imageKey(digest)] = resId
+                } catch (e: Exception) {
+                    Log.w(TAG, "Unable to read partner wallpaper $name", e)
+                }
+            }
+        }
+        partnerIds = ids
+        return ids
+    }
+
+    private fun partnerThumbnail(resId: Int): Bitmap? {
+        val res = partnerProvider.resources ?: return null
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            res.openRawResource(resId).use { BitmapFactory.decodeStream(it, null, bounds) }
+            var sampleSize = 1
+            while (maxOf(bounds.outWidth, bounds.outHeight) / (sampleSize * 2) >=
+                THUMBNAIL_MAX_SIZE) {
+                sampleSize *= 2
+            }
+            val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            res.openRawResource(resId).use { BitmapFactory.decodeStream(it, null, options) }
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to decode partner wallpaper $resId", e)
+            null
+        }
     }
 
     private fun pushFront(entries: MutableList<Entry>, entry: Entry) {
@@ -301,7 +420,13 @@ class RecentWallpapersStore private constructor(context: Context) {
             null
         }
 
-    private fun writeThumbnail(key: String, bitmap: Bitmap) {
+    private fun imageKey(digest: MessageDigest) =
+        "img_" + digest.digest().take(12).joinToString("") { "%02x".format(it) }
+
+    private fun writeThumbnail(key: String, bitmap: Bitmap) =
+        writeThumbnail(File(dir, thumbName(key)), bitmap)
+
+    private fun writeThumbnail(target: File, bitmap: Bitmap) {
         val scale = THUMBNAIL_MAX_SIZE.toFloat() / maxOf(bitmap.width, bitmap.height)
         val thumbnail =
             if (scale < 1f) {
@@ -314,14 +439,14 @@ class RecentWallpapersStore private constructor(context: Context) {
             } else {
                 bitmap
             }
-        val file = AtomicFile(File(dir, thumbName(key)))
+        val file = AtomicFile(target)
         val out = file.startWrite()
         try {
             thumbnail.compress(Bitmap.CompressFormat.WEBP_LOSSY, THUMBNAIL_QUALITY, out)
             file.finishWrite(out)
         } catch (e: Exception) {
             file.failWrite(out)
-            Log.e(TAG, "Unable to write thumbnail of $key", e)
+            Log.e(TAG, "Unable to write thumbnail ${target.name}", e)
         }
     }
 
@@ -454,6 +579,8 @@ class RecentWallpapersStore private constructor(context: Context) {
     companion object {
         private const val TAG = "RecentWallpapersStore"
         private const val TAG_DESCRIPTION = "recent_wallpaper"
+        /** The built-in wallpaper, recorded when a screen shows it. */
+        private const val ID_BUILT_IN = "builtin"
         private const val THUMBNAIL_MAX_SIZE = 640
         private const val THUMBNAIL_QUALITY = 90
 

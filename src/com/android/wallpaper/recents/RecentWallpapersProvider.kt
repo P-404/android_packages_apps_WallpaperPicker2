@@ -74,7 +74,11 @@ class RecentWallpapersProvider : ContentProvider() {
         syncAndNotify()
         val screen = if (segments.getOrNull(1) == SCREEN_LOCK) SCREEN_LOCK else SCREEN_HOME
         val cursor = MatrixCursor(COLUMNS)
-        store.list(screen).forEach { entry ->
+        // The picker lists the partner's wallpapers on its own; the launcher only has these.
+        val entries =
+            if (callingPackage == context?.packageName) store.list(screen)
+            else store.listWithPartnerWallpapers(screen)
+        entries.forEach { entry ->
             cursor
                 .newRow()
                 .add(COLUMN_ID, entry.id)
